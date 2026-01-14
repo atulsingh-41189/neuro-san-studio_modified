@@ -231,4 +231,6 @@
         "serve": true,
         "public": false
     }
+
+    "generated/memorial_day_sales_strategy.hocon": true,
 }

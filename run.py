@@ -31,6 +31,46 @@ from dotenv import load_dotenv
 from plugins.log_bridge.process_log_bridge import ProcessLogBridge
 from plugins.phoenix.phoenix_plugin import PhoenixPlugin
 
+# Windows-specific imports for short path name conversion
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+
+def get_path_for_env_var(full_path: str, root_dir: str) -> str:
+    """
+    Convert an absolute path to a relative path if possible to avoid space issues.
+    The neuro-san library splits AGENT_MANIFEST_FILE by spaces, so we use relative paths
+    when the path is within the project root directory.
+    """
+    try:
+        # Try to make it relative to root_dir
+        if full_path.startswith(root_dir):
+            relative_path = os.path.relpath(full_path, root_dir)
+            # Normalize path separators
+            relative_path = relative_path.replace("\\", "/")
+            return relative_path
+    except (ValueError, AttributeError):
+        pass
+    
+    # If relative path conversion fails, try short path on Windows
+    if os.name == "nt":
+        try:
+            GetShortPathNameW = ctypes.windll.kernel32.GetShortPathNameW
+            GetShortPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+            GetShortPathNameW.restype = wintypes.DWORD
+            
+            buffer = ctypes.create_unicode_buffer(260)
+            result = GetShortPathNameW(full_path, buffer, 260)
+            
+            if result > 0:
+                return buffer.value
+        except Exception:
+            pass
+    
+    # Fallback to original path
+    return full_path
+
 
 class NeuroSanRunner:
     """Command-line tool to run the Neuro SAN server and web client."""
@@ -67,12 +107,22 @@ class NeuroSanRunner:
             "thinking_dir": os.getenv("THINKING_DIR", self.thinking_dir),
             "logbridge_enabled": os.getenv("LOGBRIDGE_ENABLED", "true"),
             # Ensure all paths are resolved relative to `self.root_dir`
-            "agent_manifest_file": os.getenv(
-                "AGENT_MANIFEST_FILE", os.path.join(self.root_dir, "registries", "manifest.hocon")
+            # Use relative paths to avoid space issues when the library splits by spaces
+            "agent_manifest_file": get_path_for_env_var(
+                os.getenv(
+                    "AGENT_MANIFEST_FILE", os.path.join(self.root_dir, "registries", "manifest.hocon")
+                ),
+                self.root_dir,
             ),
-            "agent_tool_path": os.getenv("AGENT_TOOL_PATH", os.path.join(self.root_dir, "coded_tools")),
-            "agent_toolbox_info_file": os.getenv(
-                "AGENT_TOOLBOX_INFO_FILE", os.path.join(self.root_dir, "toolbox", "toolbox_info.hocon")
+            "agent_tool_path": get_path_for_env_var(
+                os.getenv("AGENT_TOOL_PATH", os.path.join(self.root_dir, "coded_tools")),
+                self.root_dir,
+            ),
+            "agent_toolbox_info_file": get_path_for_env_var(
+                os.getenv(
+                    "AGENT_TOOLBOX_INFO_FILE", os.path.join(self.root_dir, "toolbox", "toolbox_info.hocon")
+                ),
+                self.root_dir,
             ),
             "logs_dir": self.logs_dir,
         }
@@ -182,9 +232,10 @@ class NeuroSanRunner:
         print("Setting environment variables...\n")
         # Common env variables
         os.environ["PYTHONPATH"] = self.root_dir
-        os.environ["AGENT_MANIFEST_FILE"] = self.args["agent_manifest_file"]
-        os.environ["AGENT_TOOL_PATH"] = self.args["agent_tool_path"]
-        os.environ["AGENT_TOOLBOX_INFO_FILE"] = self.args["agent_toolbox_info_file"]
+        # Use relative paths to avoid space issues when neuro-san splits by spaces
+        os.environ["AGENT_MANIFEST_FILE"] = get_path_for_env_var(self.args["agent_manifest_file"], self.root_dir)
+        os.environ["AGENT_TOOL_PATH"] = get_path_for_env_var(self.args["agent_tool_path"], self.root_dir)
+        os.environ["AGENT_TOOLBOX_INFO_FILE"] = get_path_for_env_var(self.args["agent_toolbox_info_file"], self.root_dir)
         os.environ["NEURO_SAN_SERVER_CONNECTION"] = self.args["server_connection"]
         os.environ["AGENT_MANIFEST_UPDATE_PERIOD_SECONDS"] = str(self.args["manifest_update_period_seconds"])
         os.environ["LOG_LEVEL"] = self.args["log_level"]
